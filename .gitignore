@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Local data / secrets — never commit respondent data or credentials
+*.db
+media/
+.env
+
+# OS
+.DS_Store

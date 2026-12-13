@@ -1,0 +1,8 @@
+PyYAML>=6.0
+fastapi>=0.110
+uvicorn>=0.29
+httpx>=0.27
+jsonschema>=4.21
+pytest>=8.0
+# Optional, production only (Postgres). SQLite is used locally and needs nothing.
+# psycopg[binary]>=3.1

@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://acta.example/schemas/respondent-record-v1.json",
+  "title": "ACTA respondent record",
+  "description": "One JSON record per respondent, consumed by the Orbit twin builder. Mirrors the output record on page 21 of the questionnaire doc. Research data carries no direct identifiers; UPI and phone live in a separate restricted table.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["respondent_id", "script_version", "consent", "language", "profile", "channels", "behaviour", "quality"],
+  "properties": {
+    "respondent_id": {"type": "string", "pattern": "^r_[A-Za-z0-9]+$"},
+    "script_version": {"type": "string"},
+    "completed_at": {"type": ["string", "number", "null"]},
+    "consent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "at", "recontact"],
+      "properties": {
+        "version": {"type": "string"},
+        "at": {"type": ["string", "number", "null"]},
+        "recontact": {"type": ["boolean", "null"]}
+      }
+    },
+    "language": {"type": "string", "enum": ["en", "hi", "as"]},
+    "profile": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "age_band": {"type": ["string", "null"]},
+        "gender": {"type": ["string", "null"]},
+        "city": {"type": ["string", "null"]},
+        "city_tier": {"type": ["integer", "null"]},
+        "pincode": {"type": ["string", "null"]},
+        "household_size": {"type": ["string", "null"]},
+        "kids_u12": {"type": ["string", "null"]},
+        "occupation": {"type": ["string", "null"]},
+        "income_band": {"type": ["string", "null"]},
+        "household_shopper_role": {"type": ["string", "null"]},
+        "device_tier": {"type": ["string", "null"]}
+      }
+    },
+    "channels": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "used": {"type": "array", "items": {"type": "string"}},
+        "freq": {"type": "object"},
+        "qcom_apps": {"type": "array", "items": {"type": "string"}},
+        "primary": {"type": "object"},
+        "payment_primary": {"type": ["string", "null"]},
+        "memberships": {"type": "array", "items": {"type": "string"}},
+        "offline_only_reason": {"type": ["string", "null"]}
+      }
+    },
+    "qcom": {"type": ["object", "null"]},
+    "last_purchase": {"type": ["object", "null"]},
+    "drivers": {"type": ["object", "null"]},
+    "behaviour": {"type": "object", "additionalProperties": true},
+    "media_household": {"type": ["object", "null"]},
+    "memory": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "big_purchase_story": {"type": ["string", "null"]},
+        "voice_path": {"type": ["string", "null"]},
+        "voice_duration_s": {"type": ["number", "null"]}
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attention_pass", "flags"],
+      "properties": {
+        "attention_pass": {"type": "boolean"},
+        "flags": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}
