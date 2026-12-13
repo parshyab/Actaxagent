@@ -1,0 +1,1018 @@
+# ACTA WhatsApp Agent — survey script (v1)
+#
+# This file is the ONLY place questions, options, branches and translations live.
+# Changing a question never requires a code change (see build plan, section 7).
+#
+# Each step:
+#   id        unique step id (matches the questionnaire doc)
+#   module    module number (0-6) for grouping
+#   type      buttons | list | list_loop | list_foreach | text | voice | info
+#   text      message as sent, per language ({placeholders} are interpolated)
+#   options   for buttons/list/list_loop; each has id + title per language
+#   field     dotted path the answer is stored under (e.g. qcom.last.order_value)
+#   when      optional condition; step is skipped unless it evaluates true
+#   on        optional per-option actions: {stop: true} | {end: <close_id>}
+#   correct   optional correct option id (attention check)
+#   options_from     build options from a prior list answer (channel ids)
+#   options_extra    static options appended to options_from
+#   options_exclude  drop the option whose id equals this field's answer
+#   foreach   for list_foreach: the list field to iterate over
+#   validate  for text: pincode | upi | optional (SKIP allowed) | none
+#   store_raw if true, free text is stored verbatim (no option mapping / no LLM in v1)
+#
+# WhatsApp limits enforced by test_script.py:
+#   buttons: <= 3 options, title <= 20 chars
+#   list / list_loop / list_foreach: <= 10 rows, title <= 24 chars
+
+version: "v1"
+languages: [en]            # hi, as: add human-translated text, then list here
+progress_total: 55          # "Question X of 55" marker (core modules)
+
+config:
+  # --- SET THESE BEFORE LAUNCH (open questions in the build plan) ---
+  payout_amount: "₹[amount]"          # e.g. "₹150" — blocks invite template
+  payout_reduced: "₹[reduced amount]"  # non-beauty-buyers / short voice note
+  privacy_url: "[privacy notice URL]"       # lives at C2a
+
+# 20% of each price band's midpoint, used in PR1. Data, not code.
+price_up_amounts:
+  under_200: "₹20"
+  "200_499": "₹70"
+  "500_999": "₹150"
+  "1000_1999": "₹300"
+  "2000_plus": "₹500"
+
+# Closing messages referenced by `end:` actions.
+closes:
+  polite_close:
+    en: "No problem — thanks for your time. Have a great day!"
+  opt_out:
+    en: "Understood. We won't message you about this again. Take care!"
+  underage:
+    en: "Thanks for your interest. This study is for people aged 18 and over, so we can't continue. Take care!"
+  stopped:
+    en: "You're unsubscribed and won't get further messages. Reply START anytime to opt back in."
+  deleted:
+    en: "Done. Your answers, any voice note and payout details have been deleted. Nothing is kept."
+  help:
+    en: "A person from the ACTA team will reply to you here shortly. You can keep going anytime by tapping a button above."
+
+steps:
+
+  # ---------------- Module 0 — Opt-in and consent ----------------
+  - id: C0
+    module: 0
+    type: buttons
+    template: true          # business starts the chat, so C0 is an approved template
+    text:
+      en: "Hi! ACTA is paying people to share how they shop. It takes about 15 minutes on WhatsApp and you'll receive {payout_amount} by UPI. Interested?"
+    field: invite_response
+    options:
+      - {id: yes, title: {en: "Yes, tell me more"}}
+      - {id: not_now, title: {en: "Not now"}}
+      - {id: stop, title: {en: "Stop messages"}}
+    on:
+      not_now: {end: polite_close}
+      stop: {stop: true}
+
+  - id: C1
+    module: 0
+    type: buttons
+    sets_language: true     # the chosen option id becomes the session language
+    text:
+      en: "Which language would you like?"
+    field: language
+    options:
+      - {id: en, title: {en: "English"}}
+      - {id: hi, title: {en: "हिन्दी"}}
+      - {id: as, title: {en: "অসমীয়া"}}
+
+  - id: C2
+    module: 0
+    type: buttons
+    consent: true           # choosing `agree` stores consent version + timestamp
+    text:
+      en: "Before we start: your answers are used to understand how people shop and to build anonymous models of shoppers. We never share your name or number. You can skip any question, stop any time, and ask us to delete your data by typing DELETE. Do you agree?"
+    field: consent_choice
+    options:
+      - {id: agree, title: {en: "I agree"}}
+      - {id: read_more, title: {en: "Read more"}}
+      - {id: no_thanks, title: {en: "No thanks"}}
+    on:
+      read_more: {show: C2a}   # send privacy link, then re-ask C2
+      no_thanks: {end: opt_out}
+
+  # C2a is not a standalone question; it is shown when C2 -> read_more, then C2 repeats.
+  - id: C2a
+    module: 0
+    type: info
+    standalone: false
+    text:
+      en: "Full privacy notice: {privacy_url}"
+
+  - id: C3
+    module: 0
+    type: buttons
+    text:
+      en: "Can you confirm you are 18 or older?"
+    field: age_confirmed
+    options:
+      - {id: yes, title: {en: "Yes"}}
+      - {id: no, title: {en: "No"}}
+    on:
+      no: {end: underage}
+
+  - id: C4
+    module: 0
+    type: info
+    text:
+      en: "Great! Tap buttons to answer. Type SKIP to skip a question or PAUSE to continue later. Let's begin."
+
+  # ---------------- Module 1 — Profile and screener ----------------
+  - id: P1
+    module: 1
+    type: list
+    text: {en: "What is your age group?"}
+    field: profile.age_band
+    options:
+      - {id: "18_24", title: {en: "18–24"}}
+      - {id: "25_34", title: {en: "25–34"}}
+      - {id: "35_44", title: {en: "35–44"}}
+      - {id: "45_55", title: {en: "45–55"}}
+      - {id: "56_plus", title: {en: "56+"}}
+
+  - id: P2
+    module: 1
+    type: list
+    text: {en: "How do you describe your gender?"}
+    field: profile.gender
+    options:
+      - {id: woman, title: {en: "Woman"}}
+      - {id: man, title: {en: "Man"}}
+      - {id: nonbinary, title: {en: "Non-binary"}}
+      - {id: prefer_not, title: {en: "Prefer not to say"}}
+
+  - id: P3
+    module: 1
+    type: text
+    store_raw: true
+    text: {en: "Which city or town do you live in?"}
+    field: profile.city
+
+  - id: P4
+    module: 1
+    type: text
+    validate: pincode
+    optional: true
+    text: {en: "Which area or pin code? (optional — type SKIP to skip)"}
+    field: profile.pincode
+
+  - id: P5
+    module: 1
+    type: list
+    text: {en: "How many people live in your home, including you?"}
+    field: profile.household_size
+    options:
+      - {id: "1", title: {en: "1"}}
+      - {id: "2", title: {en: "2"}}
+      - {id: "3_4", title: {en: "3–4"}}
+      - {id: "5_6", title: {en: "5–6"}}
+      - {id: "7_plus", title: {en: "7+"}}
+
+  - id: P6
+    module: 1
+    type: buttons
+    text: {en: "Are there children under 12 at home?"}
+    field: profile.kids_u12
+    options:
+      - {id: yes, title: {en: "Yes"}}
+      - {id: no, title: {en: "No"}}
+
+  - id: P7
+    module: 1
+    type: list
+    text: {en: "What do you mainly do?"}
+    field: profile.occupation
+    options:
+      - {id: salaried, title: {en: "Salaried job"}}
+      - {id: business, title: {en: "Business owner"}}
+      - {id: freelance, title: {en: "Freelance or gig"}}
+      - {id: student, title: {en: "Student"}}
+      - {id: homemaker, title: {en: "Homemaker"}}
+      - {id: looking, title: {en: "Looking for work"}}
+      - {id: retired, title: {en: "Retired"}}
+
+  - id: P8
+    module: 1
+    type: list
+    optional: true
+    text: {en: "Roughly, what is your household's total monthly income? (optional)"}
+    field: profile.income_band
+    options:
+      - {id: under_25k, title: {en: "Under ₹25k"}}
+      - {id: "25_50k", title: {en: "₹25k–₹50k"}}
+      - {id: "50k_1l", title: {en: "₹50k–₹1L"}}
+      - {id: "1l_2l", title: {en: "₹1L–₹2L"}}
+      - {id: above_2l, title: {en: "Above ₹2L"}}
+      - {id: prefer_not, title: {en: "Prefer not to say"}}
+
+  - id: P9
+    module: 1
+    type: buttons
+    text: {en: "Who mostly does the shopping for your home?"}
+    field: profile.household_shopper_role
+    options:
+      - {id: me, title: {en: "Me"}}
+      - {id: shared, title: {en: "Shared"}}
+      - {id: someone_else, title: {en: "Someone else"}}
+
+  - id: P10
+    module: 1
+    type: list
+    text: {en: "Which phone do you use most?"}
+    field: profile.device_tier
+    options:
+      - {id: android_u15k, title: {en: "Android under ₹15k"}}
+      - {id: "android_15_30k", title: {en: "Android ₹15k–₹30k"}}
+      - {id: android_30k_plus, title: {en: "Android above ₹30k"}}
+      - {id: iphone, title: {en: "iPhone"}}
+
+  # ---------------- Module 2 — Where they shop ----------------
+  - id: S1
+    module: 2
+    type: list_loop
+    text: {en: "In the last month, where have you bought anything for yourself or your home? Tap one at a time."}
+    field: channels.used
+    done_option: done
+    options:
+      - {id: kirana, title: {en: "Local kirana store"}}
+      - {id: supermarket, title: {en: "Supermarket"}}
+      - {id: quick_delivery, title: {en: "Quick-delivery app"}}
+      - {id: amazon_flipkart, title: {en: "Amazon or Flipkart"}}
+      - {id: nykaa, title: {en: "Nykaa or beauty app"}}
+      - {id: brand_site, title: {en: "Brand's own website"}}
+      - {id: social_seller, title: {en: "Social media seller"}}
+      - {id: meesho, title: {en: "Meesho"}}
+      - {id: mall, title: {en: "Mall or brand store"}}
+      - {id: done, title: {en: "That's all"}}
+
+  - id: S2
+    module: 2
+    type: list_foreach
+    foreach: channels.used
+    text: {en: "How often do you buy from {item_label}?"}
+    field: channels.freq
+    options:
+      - {id: daily, title: {en: "Almost daily"}}
+      - {id: weekly, title: {en: "Weekly"}}
+      - {id: "2_3_month", title: {en: "2–3 times a month"}}
+      - {id: monthly, title: {en: "Monthly"}}
+      - {id: less_often, title: {en: "Less often"}}
+
+  - id: S3
+    module: 2
+    type: list_loop
+    when: "'quick_delivery' in channels.used"
+    text: {en: "Which quick-delivery apps do you use? Tap one at a time."}
+    field: channels.qcom_apps
+    done_option: done
+    options:
+      - {id: blinkit, title: {en: "Blinkit"}}
+      - {id: zepto, title: {en: "Zepto"}}
+      - {id: instamart, title: {en: "Swiggy Instamart"}}
+      - {id: bigbasket, title: {en: "BigBasket"}}
+      - {id: flipkart_minutes, title: {en: "Flipkart Minutes"}}
+      - {id: amazon_now, title: {en: "Amazon Now"}}
+      - {id: other, title: {en: "Other"}}
+      - {id: done, title: {en: "That's all"}}
+
+  - id: S4
+    module: 2
+    type: list
+    text: {en: "Where do you MOST often buy groceries?"}
+    field: channels.primary.grocery
+    options_from: channels.used
+
+  - id: S5
+    module: 2
+    type: list
+    text: {en: "Where do you MOST often buy skincare, haircare or makeup?"}
+    field: channels.primary.beauty
+    options_from: channels.used
+    options_extra:
+      - {id: dont_buy, title: {en: "I don't buy these"}}
+
+  - id: S6
+    module: 2
+    type: list
+    text: {en: "Where do you MOST often buy clothes?"}
+    field: channels.primary.fashion
+    options_from: channels.used
+    options_extra:
+      - {id: dont_buy, title: {en: "I don't buy these"}}
+
+  - id: S7
+    module: 2
+    type: list
+    text: {en: "How do you usually pay?"}
+    field: channels.payment_primary
+    options:
+      - {id: upi, title: {en: "UPI"}}
+      - {id: cod, title: {en: "Cash on delivery"}}
+      - {id: debit, title: {en: "Debit card"}}
+      - {id: credit, title: {en: "Credit card"}}
+      - {id: pay_later, title: {en: "Pay later or EMI"}}
+      - {id: wallet, title: {en: "Wallet"}}
+
+  - id: S8
+    module: 2
+    type: list_loop
+    text: {en: "Do you pay for any shopping memberships? Tap one at a time."}
+    field: channels.memberships
+    done_option: done
+    options:
+      - {id: amazon_prime, title: {en: "Amazon Prime"}}
+      - {id: flipkart_plus, title: {en: "Flipkart VIP or Plus"}}
+      - {id: swiggy_one, title: {en: "Swiggy One"}}
+      - {id: zepto_pass, title: {en: "Zepto Pass"}}
+      - {id: blinkit_other, title: {en: "Blinkit or other"}}
+      - {id: none, title: {en: "None"}}
+      - {id: done, title: {en: "That's all"}}
+
+  - id: S9
+    module: 2
+    type: text
+    store_raw: true
+    optional: true
+    text: {en: "Is there anything you still prefer to buy only in a shop, not online? What and why? (or type SKIP)"}
+    field: channels.offline_only_reason
+
+  # ---------------- Module 2b — 10-minute delivery apps ----------------
+  - id: Q1
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: list
+    text: {en: "Which 10-minute delivery app do you use MOST?"}
+    field: qcom.primary_app
+    options:
+      - {id: blinkit, title: {en: "Blinkit"}}
+      - {id: zepto, title: {en: "Zepto"}}
+      - {id: instamart, title: {en: "Swiggy Instamart"}}
+      - {id: bigbasket, title: {en: "BigBasket"}}
+      - {id: flipkart_minutes, title: {en: "Flipkart Minutes"}}
+      - {id: amazon_now, title: {en: "Amazon Now"}}
+      - {id: other, title: {en: "Other"}}
+
+  - id: Q2
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: list
+    text: {en: "How many orders have you placed on these apps in the last 7 days?"}
+    field: qcom.orders_7d
+    options:
+      - {id: none, title: {en: "None"}}
+      - {id: "1", title: {en: "1"}}
+      - {id: "2_3", title: {en: "2–3"}}
+      - {id: "4_6", title: {en: "4–6"}}
+      - {id: "7_plus", title: {en: "7 or more"}}
+
+  - id: Q3
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: list
+    text: {en: "Think of your LAST order. What time did you order?"}
+    field: qcom.last.time_slot
+    options:
+      - {id: before_8, title: {en: "Before 8 am"}}
+      - {id: "8_12", title: {en: "8 am–12 pm"}}
+      - {id: "12_17", title: {en: "12–5 pm"}}
+      - {id: "17_21", title: {en: "5–9 pm"}}
+      - {id: after_21, title: {en: "After 9 pm"}}
+
+  - id: Q4
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: buttons
+    text: {en: "Was it a weekday or the weekend?"}
+    field: qcom.last.day_type
+    options:
+      - {id: weekday, title: {en: "Weekday"}}
+      - {id: weekend, title: {en: "Weekend"}}
+
+  - id: Q5
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: list_loop
+    text: {en: "What was in that order? Tap one at a time."}
+    field: qcom.last.basket
+    done_option: done
+    options:
+      - {id: milk_bread_eggs, title: {en: "Milk, bread or eggs"}}
+      - {id: fruits_veg, title: {en: "Fruits or vegetables"}}
+      - {id: snacks_drinks, title: {en: "Snacks or drinks"}}
+      - {id: atta_rice_dal, title: {en: "Atta, rice or dal"}}
+      - {id: personal_beauty, title: {en: "Personal care/beauty"}}
+      - {id: cleaning, title: {en: "Cleaning or household"}}
+      - {id: baby, title: {en: "Baby care"}}
+      - {id: medicines, title: {en: "Medicines or health"}}
+      - {id: gifts_elec, title: {en: "Gifts or electronics"}}
+      - {id: done, title: {en: "That's all"}}
+
+  - id: Q6
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: list
+    text: {en: "About how much was the order?"}
+    field: qcom.last.order_value
+    options:
+      - {id: under_200, title: {en: "Under ₹200"}}
+      - {id: "200_399", title: {en: "₹200–399"}}
+      - {id: "400_699", title: {en: "₹400–699"}}
+      - {id: "700_999", title: {en: "₹700–999"}}
+      - {id: "1000_plus", title: {en: "₹1,000 or more"}}
+
+  - id: Q7
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: buttons
+    text: {en: "Was it planned, or a last-minute need?"}
+    field: qcom.last.urgency
+    options:
+      - {id: planned, title: {en: "Planned"}}
+      - {id: last_minute, title: {en: "Last-minute"}}
+      - {id: both, title: {en: "A bit of both"}}
+
+  - id: Q8
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: list
+    text: {en: "Why did you order on the app instead of going to a shop?"}
+    field: qcom.last.reason_vs_store
+    options:
+      - {id: need_now, title: {en: "Needed it right now"}}
+      - {id: too_busy, title: {en: "Too busy to go out"}}
+      - {id: better_price, title: {en: "Better price or offer"}}
+      - {id: more_choice, title: {en: "More choice"}}
+      - {id: forgot, title: {en: "Forgot in main shopping"}}
+      - {id: late_night, title: {en: "Late night, shops shut"}}
+      - {id: other, title: {en: "Other"}}
+
+  - id: Q9
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: buttons
+    text: {en: "Did you add anything you hadn't planned to buy?"}
+    field: qcom.last.impulse_add
+    options:
+      - {id: yes, title: {en: "Yes"}}
+      - {id: no, title: {en: "No"}}
+
+  - id: Q10
+    module: 2
+    when: "qcom.last.impulse_add == 'yes'"
+    type: text
+    store_raw: true
+    text: {en: "What did you add, and what made you add it?"}
+    field: qcom.last.impulse_detail
+
+  - id: Q11
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: buttons
+    text: {en: "Before ordering, do you check prices on another app?"}
+    field: qcom.multi_app_checking
+    options:
+      - {id: always, title: {en: "Always"}}
+      - {id: sometimes, title: {en: "Sometimes"}}
+      - {id: never, title: {en: "Never"}}
+
+  - id: Q12
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: list
+    text: {en: "Why do you pick {qcom_primary_app_label} over the others?"}
+    field: qcom.app_choice_reason
+    options:
+      - {id: fastest, title: {en: "Fastest delivery"}}
+      - {id: lowest_price, title: {en: "Lowest prices"}}
+      - {id: better_offers, title: {en: "Better offers"}}
+      - {id: has_what_i_need, title: {en: "Has what I need"}}
+      - {id: membership, title: {en: "Membership benefits"}}
+      - {id: habit, title: {en: "Just habit"}}
+      - {id: other, title: {en: "Other"}}
+
+  - id: Q13
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: buttons
+    text: {en: "On your last order, did you pay a delivery, handling or small-cart fee?"}
+    field: qcom.last.fee_paid
+    options:
+      - {id: yes, title: {en: "Yes"}}
+      - {id: no, title: {en: "No"}}
+      - {id: not_sure, title: {en: "Not sure"}}
+
+  - id: Q14
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: list
+    text: {en: "If these fees went up by ₹20 per order, what would you do?"}
+    field: qcom.fee_response
+    options:
+      - {id: keep_same, title: {en: "Keep ordering the same"}}
+      - {id: order_less, title: {en: "Order less often"}}
+      - {id: add_items, title: {en: "Add items to skip fee"}}
+      - {id: switch_apps, title: {en: "Switch apps"}}
+      - {id: local_shop, title: {en: "Go to local shop"}}
+
+  - id: Q15
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: buttons
+    text: {en: "If delivery took 30 minutes instead of 10, would you still order?"}
+    field: qcom.speed_dependence
+    options:
+      - {id: yes, title: {en: "Yes"}}
+      - {id: depends, title: {en: "Depends"}}
+      - {id: no, title: {en: "No"}}
+
+  - id: Q16
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: list
+    text: {en: "Roughly how much do you spend on these apps in a month?"}
+    field: qcom.monthly_spend
+    options:
+      - {id: under_1k, title: {en: "Under ₹1,000"}}
+      - {id: "1k_3k", title: {en: "₹1,000–2,999"}}
+      - {id: "3k_6k", title: {en: "₹3,000–5,999"}}
+      - {id: "6k_10k", title: {en: "₹6,000–9,999"}}
+      - {id: "10k_plus", title: {en: "₹10,000 or more"}}
+
+  - id: Q17
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: list_loop
+    text: {en: "What do you still buy from a local shop or supermarket, never from these apps? Tap one at a time."}
+    field: qcom.offline_only
+    done_option: done
+    options:
+      - {id: fresh_veg, title: {en: "Fresh vegetables"}}
+      - {id: fruits, title: {en: "Fruits"}}
+      - {id: meat_fish, title: {en: "Meat or fish"}}
+      - {id: staples_bulk, title: {en: "Staples in bulk"}}
+      - {id: personal_care, title: {en: "Personal care"}}
+      - {id: medicines, title: {en: "Medicines"}}
+      - {id: nothing_all_apps, title: {en: "Nothing, all on apps"}}
+      - {id: done, title: {en: "That's all"}}
+
+  - id: Q18
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: buttons
+    text: {en: "Since you started using these apps, do you visit your kirana less?"}
+    field: qcom.kirana_substitution
+    options:
+      - {id: much_less, title: {en: "Much less"}}
+      - {id: little_less, title: {en: "A little less"}}
+      - {id: same, title: {en: "Same as before"}}
+
+  - id: Q19
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: list
+    text: {en: "What annoys you most about 10-minute delivery apps?"}
+    field: qcom.top_pain
+    options:
+      - {id: wrong_missing, title: {en: "Wrong or missing items"}}
+      - {id: poor_quality, title: {en: "Poor quality fresh items"}}
+      - {id: high_fees, title: {en: "High fees"}}
+      - {id: out_of_stock, title: {en: "Out of stock"}}
+      - {id: late_delivery, title: {en: "Late delivery"}}
+      - {id: too_many_notif, title: {en: "Too many notifications"}}
+      - {id: nothing, title: {en: "Nothing"}}
+      - {id: other, title: {en: "Other"}}
+
+  - id: Q20
+    module: 2
+    when: "'quick_delivery' in channels.used"
+    type: text
+    store_raw: true
+    optional: true
+    text: {en: "If you could change one thing about these apps, what would it be? (or type SKIP)"}
+    field: qcom.wish
+
+  # ---------------- Module 3 — Last purchase deep-dive ----------------
+  - id: M3-0
+    module: 3
+    type: buttons
+    text: {en: "In the last 3 months, have you bought any skincare, haircare or makeup for yourself?"}
+    field: beauty_buyer_3m
+    options:
+      - {id: yes, title: {en: "Yes"}}
+      - {id: no, title: {en: "No"}}
+    # No -> M3-1..M3-12 are skipped by their `when`, flow continues at Module 4.
+
+  - id: M3-1
+    module: 3
+    when: "beauty_buyer_3m == 'yes'"
+    type: text
+    store_raw: true
+    text: {en: "Think of the LAST one you bought. What was it? Product and brand, e.g. \"Minimalist niacinamide serum\"."}
+    field: last_purchase.product_raw
+
+  - id: M3-2
+    module: 3
+    when: "beauty_buyer_3m == 'yes'"
+    type: list
+    text: {en: "Where did you buy it?"}
+    field: last_purchase.channel
+    options_from: channels.used
+
+  - id: M3-3
+    module: 3
+    when: "beauty_buyer_3m == 'yes'"
+    type: list
+    text: {en: "About how much did you pay?"}
+    field: last_purchase.price_band
+    options:
+      - {id: under_200, title: {en: "Under ₹200"}}
+      - {id: "200_499", title: {en: "₹200–499"}}
+      - {id: "500_999", title: {en: "₹500–999"}}
+      - {id: "1000_1999", title: {en: "₹1,000–1,999"}}
+      - {id: "2000_plus", title: {en: "₹2,000+"}}
+
+  - id: M3-4
+    module: 3
+    when: "beauty_buyer_3m == 'yes'"
+    type: buttons
+    text: {en: "Was it on a discount or offer?"}
+    field: last_purchase.discounted
+    options:
+      - {id: yes, title: {en: "Yes"}}
+      - {id: no, title: {en: "No"}}
+      - {id: not_sure, title: {en: "Not sure"}}
+
+  - id: M3-5
+    module: 3
+    when: "beauty_buyer_3m == 'yes'"
+    type: buttons
+    text: {en: "Had you bought this exact product before?"}
+    field: last_purchase.repeat_type
+    options:
+      - {id: repeat, title: {en: "Yes, a repeat"}}
+      - {id: first_time, title: {en: "First time"}}
+      - {id: same_brand_new, title: {en: "Same brand, new item"}}
+
+  - id: M3-6
+    module: 3
+    when: "last_purchase.repeat_type == 'first_time'"
+    type: list
+    text: {en: "How did you first hear about it?"}
+    field: last_purchase.discovery_source
+    options:
+      - {id: instagram, title: {en: "Instagram"}}
+      - {id: youtube, title: {en: "YouTube"}}
+      - {id: friend_family, title: {en: "Friend or family"}}
+      - {id: influencer, title: {en: "Influencer recommended"}}
+      - {id: in_app, title: {en: "Saw it in the app"}}
+      - {id: in_shop, title: {en: "In a shop"}}
+      - {id: tv_outdoor, title: {en: "Ad on TV or outdoor"}}
+      - {id: google, title: {en: "Search on Google"}}
+      - {id: other, title: {en: "Other"}}
+
+  - id: M3-7
+    module: 3
+    when: "beauty_buyer_3m == 'yes'"
+    type: buttons
+    text: {en: "Did you compare it with other products or prices before buying?"}
+    field: last_purchase.comparison_depth
+    options:
+      - {id: a_lot, title: {en: "Yes, a lot"}}
+      - {id: a_little, title: {en: "A little"}}
+      - {id: not_at_all, title: {en: "Not at all"}}
+
+  - id: M3-8
+    module: 3
+    when: "beauty_buyer_3m == 'yes' and last_purchase.comparison_depth != 'not_at_all'"
+    type: list_loop
+    text: {en: "Where did you compare? Tap one at a time."}
+    field: last_purchase.comparison_sources
+    done_option: done
+    options:
+      - {id: app_reviews, title: {en: "Reviews in the app"}}
+      - {id: youtube, title: {en: "YouTube videos"}}
+      - {id: instagram_reels, title: {en: "Instagram reels"}}
+      - {id: asked_someone, title: {en: "Asked someone"}}
+      - {id: other_apps, title: {en: "Other shopping apps"}}
+      - {id: done, title: {en: "That's all"}}
+
+  - id: M3-9
+    module: 3
+    when: "beauty_buyer_3m == 'yes'"
+    type: list
+    text: {en: "How long from first thinking about it to buying?"}
+    field: last_purchase.decision_time
+    options:
+      - {id: same_moment, title: {en: "Same moment"}}
+      - {id: same_day, title: {en: "Same day"}}
+      - {id: few_days, title: {en: "A few days"}}
+      - {id: "1_2_weeks", title: {en: "1–2 weeks"}}
+      - {id: longer, title: {en: "Longer"}}
+
+  - id: M3-10
+    module: 3
+    when: "beauty_buyer_3m == 'yes'"
+    type: list
+    text: {en: "What was the main reason you chose THIS one?"}
+    field: last_purchase.main_reason
+    options:
+      - {id: price, title: {en: "Price"}}
+      - {id: trusted_brand, title: {en: "Trusted brand"}}
+      - {id: good_reviews, title: {en: "Good reviews"}}
+      - {id: recommended, title: {en: "Recommended to me"}}
+      - {id: ingredients, title: {en: "Ingredients"}}
+      - {id: fast_delivery, title: {en: "Fast delivery"}}
+      - {id: offer, title: {en: "Offer or discount"}}
+      - {id: other, title: {en: "Other"}}
+
+  - id: M3-11
+    module: 3
+    when: "beauty_buyer_3m == 'yes'"
+    type: text
+    store_raw: true
+    optional: true
+    text: {en: "Was anything nearly stopping you from buying it? (or type SKIP)"}
+    field: last_purchase.hesitation
+
+  - id: M3-12
+    module: 3
+    when: "beauty_buyer_3m == 'yes'"
+    type: buttons
+    text: {en: "Are you happy with it? Would you buy it again?"}
+    field: last_purchase.repurchase_intent
+    options:
+      - {id: yes, title: {en: "Yes"}}
+      - {id: maybe, title: {en: "Maybe"}}
+      - {id: no, title: {en: "No"}}
+
+  # ---------------- Module 4 — Decision drivers, price, switching ----------------
+  - id: D1
+    module: 4
+    type: list
+    text: {en: "When choosing where to buy, what matters MOST to you?"}
+    field: drivers.channel_driver_1
+    options:
+      - {id: lowest_price, title: {en: "Lowest price"}}
+      - {id: fast_delivery, title: {en: "Fast delivery"}}
+      - {id: genuine, title: {en: "Genuine products"}}
+      - {id: easy_returns, title: {en: "Easy returns"}}
+      - {id: offers_cashback, title: {en: "Offers and cashback"}}
+      - {id: wide_choice, title: {en: "Wide choice"}}
+      - {id: easy_app, title: {en: "App is easy to use"}}
+      - {id: trust_seller, title: {en: "Trust the seller"}}
+
+  - id: D2
+    module: 4
+    type: list
+    text: {en: "And what matters SECOND most?"}
+    field: drivers.channel_driver_2
+    options_from_step: D1
+    options_exclude: drivers.channel_driver_1
+
+  - id: D3
+    module: 4
+    type: list
+    text: {en: "When choosing a product, what matters MOST?"}
+    field: drivers.product_driver_1
+    options:
+      - {id: price, title: {en: "Price"}}
+      - {id: trusted_brand, title: {en: "Brand I trust"}}
+      - {id: reviews, title: {en: "Reviews and ratings"}}
+      - {id: ingredients, title: {en: "Ingredients or quality"}}
+      - {id: recommendation, title: {en: "Recommendation"}}
+      - {id: looks, title: {en: "Looks or packaging"}}
+      - {id: offers, title: {en: "Offers"}}
+
+  - id: D4
+    module: 4
+    type: buttons
+    text: {en: "How much do online reviews affect what you buy?"}
+    field: drivers.review_reliance
+    options:
+      - {id: a_lot, title: {en: "A lot"}}
+      - {id: a_little, title: {en: "A little"}}
+      - {id: not_at_all, title: {en: "Not at all"}}
+
+  - id: D5
+    module: 4
+    type: buttons
+    text: {en: "Have you bought something because an influencer or creator used it?"}
+    field: drivers.influencer_susceptibility
+    options:
+      - {id: often, title: {en: "Yes, often"}}
+      - {id: once_twice, title: {en: "Once or twice"}}
+      - {id: never, title: {en: "Never"}}
+
+  - id: PR1
+    module: 4
+    type: list
+    text: {en: "Think of {last_product}. If its price went up by about 20% ({price_up_amount}) next month, what would you do?"}
+    field: behaviour.price_response_up
+    options:
+      - {id: still_buy, title: {en: "Still buy it"}}
+      - {id: buy_less, title: {en: "Buy less often"}}
+      - {id: wait_offer, title: {en: "Wait for an offer"}}
+      - {id: switch_cheaper, title: {en: "Switch to cheaper brand"}}
+      - {id: stop_buying, title: {en: "Stop buying it"}}
+
+  - id: PR2
+    module: 4
+    type: buttons
+    text: {en: "If a new brand offered something similar for 30% less, would you try it?"}
+    field: behaviour.trial_propensity_discount
+    options:
+      - {id: yes, title: {en: "Yes, definitely"}}
+      - {id: maybe, title: {en: "Maybe"}}
+      - {id: no_stay, title: {en: "No, I'd stay"}}
+
+  - id: PR3
+    module: 4
+    type: buttons
+    text: {en: "How often do you wait for a sale (e.g. Big Billion Days, Pink Friday) to buy beauty or personal care?"}
+    field: behaviour.sale_waiting
+    options:
+      - {id: usually, title: {en: "Usually"}}
+      - {id: sometimes, title: {en: "Sometimes"}}
+      - {id: rarely, title: {en: "Rarely"}}
+
+  - id: PR4
+    module: 4
+    type: list
+    text: {en: "Delivery in 10 minutes vs next day: how much extra would you pay for 10 minutes?"}
+    field: behaviour.speed_premium_wtp
+    options:
+      - {id: nothing, title: {en: "Nothing extra"}}
+      - {id: up_to_10, title: {en: "Up to ₹10"}}
+      - {id: "11_25", title: {en: "₹11–25"}}
+      - {id: "26_50", title: {en: "₹26–50"}}
+      - {id: more_50, title: {en: "More than ₹50"}}
+
+  - id: SW1
+    module: 4
+    type: buttons
+    text: {en: "In the last 3 months, did you switch from a brand you used regularly?"}
+    field: behaviour.switched_3m
+    options:
+      - {id: yes, title: {en: "Yes"}}
+      - {id: no, title: {en: "No"}}
+
+  - id: SW2
+    module: 4
+    when: "behaviour.switched_3m == 'yes'"
+    type: text
+    store_raw: true
+    text: {en: "Which brand did you leave, and why?"}
+    field: behaviour.switch_detail
+
+  - id: SW3
+    module: 4
+    type: text
+    store_raw: true
+    optional: true
+    text: {en: "Did you stop using any shopping app in the last 6 months? Which and why? (or type SKIP)"}
+    field: behaviour.app_churn_reason
+
+  - id: AC1
+    module: 4
+    type: buttons
+    attention_check: true
+    correct: blue
+    text: {en: "Quick check that you're reading: please tap \"Blue\"."}
+    field: behaviour.attention_check_1
+    options:
+      - {id: red, title: {en: "Red"}}
+      - {id: blue, title: {en: "Blue"}}
+      - {id: green, title: {en: "Green"}}
+
+  # ---------------- Module 5 — Discovery, media, household ----------------
+  - id: MD1
+    module: 5
+    type: list
+    text: {en: "Which app do you spend the most time on each day?"}
+    field: media_household.top_app
+    options:
+      - {id: instagram, title: {en: "Instagram"}}
+      - {id: youtube, title: {en: "YouTube"}}
+      - {id: whatsapp, title: {en: "WhatsApp"}}
+      - {id: facebook, title: {en: "Facebook"}}
+      - {id: sharechat_moj, title: {en: "ShareChat or Moj"}}
+      - {id: snapchat, title: {en: "Snapchat"}}
+      - {id: ott, title: {en: "OTT (Netflix, Hotstar)"}}
+      - {id: news, title: {en: "News apps"}}
+      - {id: other, title: {en: "Other"}}
+
+  - id: MD2
+    module: 5
+    type: list
+    text: {en: "Roughly how many hours a day are you on social media?"}
+    field: media_household.social_hours
+    options:
+      - {id: under_1, title: {en: "Under 1 hour"}}
+      - {id: "1_2", title: {en: "1–2 hours"}}
+      - {id: "2_4", title: {en: "2–4 hours"}}
+      - {id: more_4, title: {en: "More than 4 hours"}}
+
+  - id: MD3
+    module: 5
+    type: list
+    text: {en: "Where do you most often discover NEW products?"}
+    field: media_household.discovery_primary
+    options:
+      - {id: instagram_reels, title: {en: "Instagram reels"}}
+      - {id: youtube, title: {en: "YouTube"}}
+      - {id: app_home, title: {en: "Shopping app home"}}
+      - {id: friends_family, title: {en: "Friends or family"}}
+      - {id: in_store, title: {en: "In-store"}}
+      - {id: whatsapp_groups, title: {en: "WhatsApp groups"}}
+      - {id: ads, title: {en: "Ads"}}
+      - {id: other, title: {en: "Other"}}
+
+  - id: MD4
+    module: 5
+    type: list
+    text: {en: "Which language do you prefer for ads and product info?"}
+    field: media_household.ad_language_pref
+    options:
+      - {id: english, title: {en: "English"}}
+      - {id: hindi, title: {en: "Hindi"}}
+      - {id: assamese, title: {en: "Assamese"}}
+      - {id: bengali, title: {en: "Bengali"}}
+      - {id: tamil, title: {en: "Tamil"}}
+      - {id: telugu, title: {en: "Telugu"}}
+      - {id: marathi, title: {en: "Marathi"}}
+      - {id: other, title: {en: "Other"}}
+
+  - id: H1
+    module: 5
+    type: buttons
+    text: {en: "For your own beauty and personal care, who decides what to buy?"}
+    field: media_household.beauty_decision_role
+    options:
+      - {id: only_me, title: {en: "Only me"}}
+      - {id: me_with_others, title: {en: "Me with others"}}
+      - {id: someone_else, title: {en: "Someone else"}}
+
+  - id: H2
+    module: 5
+    type: list
+    text: {en: "Whose advice do you trust most before buying?"}
+    field: media_household.trusted_influencer
+    options:
+      - {id: partner, title: {en: "Partner or spouse"}}
+      - {id: parent, title: {en: "Parent"}}
+      - {id: siblings, title: {en: "Siblings"}}
+      - {id: friends, title: {en: "Friends"}}
+      - {id: creators, title: {en: "Online creators"}}
+      - {id: shop_staff, title: {en: "Shop staff"}}
+      - {id: no_one, title: {en: "No one, I decide"}}
+
+  - id: H3
+    module: 5
+    type: buttons
+    text: {en: "Do you share product tips or links with friends or family on WhatsApp?"}
+    field: media_household.word_of_mouth_sender
+    options:
+      - {id: often, title: {en: "Often"}}
+      - {id: sometimes, title: {en: "Sometimes"}}
+      - {id: never, title: {en: "Never"}}
+
+  # ---------------- Module 6 — Voice note and close ----------------
+  - id: V1
+    module: 6
+    type: voice
+    text: {en: "Last one! \U0001F399️ Send a voice note (30–90 seconds) telling us how you decided on the last thing you bought for more than ₹1,000: what you looked at, who you asked, and why you picked it. You can speak in any language."}
+    field: memory.big_purchase_story
+
+  - id: V2
+    module: 6
+    type: buttons
+    text: {en: "Thank you! Would you be happy for ACTA to invite you to future paid studies (max 2 per month)?"}
+    field: consent_recontact
+    options:
+      - {id: yes, title: {en: "Yes, invite me"}}
+      - {id: no, title: {en: "No thanks"}}
+
+  - id: V3
+    module: 6
+    type: text
+    validate: upi
+    payout: true            # stored in the restricted contact table, not with answers
+    text: {en: "Which UPI ID should we send {payout_amount} to?"}
+    field: payout_upi
+
+  - id: V4
+    module: 6
+    type: info
+    completes: true         # setting status = completed
+    text: {en: "Done! \U0001F389 Your payment will arrive within 48 hours after a quick check. Type DELETE any time to remove your data."}
