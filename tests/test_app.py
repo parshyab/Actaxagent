@@ -6,8 +6,8 @@ import hmac
 import json
 import os
 
-os.environ.setdefault("WHATSAPP_VERIFY_TOKEN", "verify-tok")
-os.environ.setdefault("WHATSAPP_APP_SECRET", "app-secret")
+os.environ.setdefault("VERIFY_TOKEN", "verify-tok")
+os.environ.setdefault("APP_SECRET", "app-secret")
 
 from fastapi.testclient import TestClient  # noqa: E402
 

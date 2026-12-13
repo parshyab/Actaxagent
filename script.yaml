@@ -29,10 +29,10 @@ languages: [en]            # hi, as: add human-translated text, then list here
 progress_total: 55          # "Question X of 55" marker (core modules)
 
 config:
-  # --- SET THESE BEFORE LAUNCH (open questions in the build plan) ---
-  payout_amount: "₹[amount]"          # e.g. "₹150" — blocks invite template
-  payout_reduced: "₹[reduced amount]"  # non-beauty-buyers / short voice note
-  privacy_url: "[privacy notice URL]"       # lives at C2a
+  # --- PLACEHOLDERS — change these anytime (single source of truth) ---
+  payout_amount: "₹100"                 # full payout (placeholder)
+  payout_reduced: "₹50"                 # reduced payout: non-beauty-buyers / short voice note (placeholder — confirm value)
+  privacy_url: "https://example.com/privacy"   # privacy notice (placeholder)
 
 # 20% of each price band's midpoint, used in PR1. Data, not code.
 price_up_amounts:

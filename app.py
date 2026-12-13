@@ -8,20 +8,28 @@ from __future__ import annotations
 import os
 import secrets
 import time
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 
+import config
 import engine
 import whatsapp
 from store import Store
 
 SCRIPT_PATH = os.environ.get("SCRIPT_PATH", os.path.join(os.path.dirname(__file__), "script.yaml"))
-VERIFY_TOKEN = os.environ.get("WHATSAPP_VERIFY_TOKEN", "")
-APP_SECRET = os.environ.get("WHATSAPP_APP_SECRET", "")
-DSN = os.environ.get("DATABASE_URL", "sqlite:///acta.db")
-MEDIA_DIR = os.environ.get("MEDIA_DIR", "media")
+_settings = config.get_settings()
+MEDIA_DIR = _settings.media_dir
 
-app = FastAPI(title="ACTA WhatsApp Agent")
+
+@asynccontextmanager
+async def lifespan(app: "FastAPI"):
+    # Loud startup check: refuse to run with any required variable missing.
+    config.get_settings().require()
+    yield
+
+
+app = FastAPI(title="ACTA WhatsApp Agent", lifespan=lifespan)
 _script = engine.load_script(SCRIPT_PATH)
 
 
@@ -68,7 +76,7 @@ def process_incoming(store: Store, script: dict, wa_phone: str, incoming,
 def verify(request: Request):
     params = request.query_params
     if (params.get("hub.mode") == "subscribe"
-            and params.get("hub.verify_token") == VERIFY_TOKEN):
+            and params.get("hub.verify_token") == _settings.verify_token):
         return Response(content=params.get("hub.challenge", ""), media_type="text/plain")
     return Response(status_code=403)
 
@@ -76,8 +84,8 @@ def verify(request: Request):
 @app.post("/webhook")
 async def receive(request: Request):
     body = await request.body()
-    if APP_SECRET and not whatsapp.verify_signature(
-            APP_SECRET, body, request.headers.get("X-Hub-Signature-256")):
+    if _settings.app_secret and not whatsapp.verify_signature(
+            _settings.app_secret, body, request.headers.get("X-Hub-Signature-256")):
         return Response(status_code=403)
 
     payload = await request.json()
@@ -86,10 +94,14 @@ async def receive(request: Request):
         return Response(status_code=200)  # status callback, nothing to do
 
     wa_phone, incoming = parsed
-    store = Store(DSN)
+    store = Store(_settings.database_url)
     client = whatsapp.WhatsAppClient()
     try:
         process_incoming(store, _script, wa_phone, incoming, int(time.time()), client)
+    except whatsapp.WhatsAppError as e:
+        # Graph rejected the outbound reply. Log the code+message and still ack
+        # with 200 so Meta doesn't retry and desync the session.
+        print(f"[whatsapp send failed] {e}", flush=True)
     finally:
         store.close()
     return Response(status_code=200)
