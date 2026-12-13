@@ -14,7 +14,7 @@ import hashlib
 import hmac
 import os
 
-GRAPH = "https://graph.facebook.com/v21.0"
+import config
 
 
 # --------------------------------------------------------------------------- #
@@ -104,22 +104,42 @@ def verify_signature(app_secret: str, body: bytes, header: str | None) -> bool:
 # --------------------------------------------------------------------------- #
 # Network layer
 # --------------------------------------------------------------------------- #
+class WhatsAppError(RuntimeError):
+    """A non-2xx from Graph, carrying its error code and message for clean logs."""
+
+    def __init__(self, status: int, code, message: str):
+        self.status, self.code, self.message = status, code, message
+        super().__init__(f"Graph {status} (#{code}): {message}")
+
+
 class WhatsAppClient:
-    def __init__(self, token: str | None = None, phone_number_id: str | None = None):
-        self.token = token or os.environ.get("WHATSAPP_TOKEN", "")
-        self.phone_number_id = phone_number_id or os.environ.get("WHATSAPP_PHONE_ID", "")
+    def __init__(self, token: str | None = None, phone_number_id: str | None = None,
+                 graph_api_version: str | None = None):
+        s = config.get_settings()
+        self.token = token or s.whatsapp_token
+        self.phone_number_id = phone_number_id or s.phone_number_id
+        self.graph = f"https://graph.facebook.com/{graph_api_version or s.graph_api_version}"
 
     def _client(self):
         import httpx
+        # Force IPv4: some networks black-hole IPv6, and httpx hangs on Graph's
+        # AAAA address until timeout. Binding an IPv4 source address avoids it.
         return httpx.Client(
-            base_url=GRAPH, timeout=15,
+            base_url=self.graph, timeout=15,
             headers={"Authorization": f"Bearer {self.token}"},
+            transport=httpx.HTTPTransport(local_address="0.0.0.0"),
         )
 
     def send(self, payload: dict) -> dict:
         with self._client() as c:
             r = c.post(f"/{self.phone_number_id}/messages", json=payload)
-            r.raise_for_status()
+            if r.status_code >= 400:
+                try:
+                    err = r.json().get("error", {})
+                except Exception:
+                    err = {}
+                raise WhatsAppError(r.status_code, err.get("code"),
+                                    err.get("message") or r.text[:300])
             return r.json()
 
     def send_messages(self, to: str, messages: list[dict]) -> None:
@@ -128,13 +148,11 @@ class WhatsAppClient:
 
     def download_media(self, media_id: str, dest_dir: str) -> str:
         """Fetch a voice note's bytes and save under dest_dir; returns the path."""
-        import httpx
         os.makedirs(dest_dir, exist_ok=True)
-        with self._client() as c:
+        with self._client() as c:  # reuse the IPv4-forced, authed client
             meta = c.get(f"/{media_id}").json()
             url = meta["url"]
-            data = httpx.get(url, headers={"Authorization": f"Bearer {self.token}"},
-                             timeout=30).content
+            data = c.get(url, timeout=30).content
         path = os.path.join(dest_dir, f"{media_id}.ogg")
         with open(path, "wb") as fh:
             fh.write(data)
