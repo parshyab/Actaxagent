@@ -72,6 +72,12 @@ def process_incoming(store: Store, script: dict, wa_phone: str, incoming,
     return messages
 
 
+@app.get("/")
+def health():
+    # Platform health check; reveals nothing sensitive.
+    return {"status": "ok", "service": "acta-whatsapp-agent"}
+
+
 @app.get("/webhook")
 def verify(request: Request):
     params = request.query_params
