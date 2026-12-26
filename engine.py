@@ -326,6 +326,13 @@ def _advance(session: dict, script: dict, out: list[dict], now: str) -> None:
                 session["completed_at"] = now
                 return
             continue                      # info auto-advances to the next question
+        if s["type"] == "video":
+            media = (script.get("config") or {}).get(s.get("media_id_from", ""), "")
+            if media:                     # skip silently until a media id is configured
+                out.append({"type": "video", "media_id": media,
+                            "body": interpolate(_t(s["text"], session["language"]), session, script),
+                            "step": step})
+            continue                      # video auto-advances to the next question
         if s["type"] == "list_foreach":
             items = [i for i in (get_field(session["answers"], s["foreach"]) or [])]
             if not items:

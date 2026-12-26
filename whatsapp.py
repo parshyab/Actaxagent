@@ -46,6 +46,12 @@ def to_payload(msg: dict, to: str) -> dict:
             interactive["footer"] = {"text": msg["footer"]}
         return {**base, "type": "interactive", "interactive": interactive}
 
+    if msg["type"] == "video":
+        video = {"id": msg["media_id"]}
+        if msg.get("body"):
+            video["caption"] = msg["body"]
+        return {**base, "type": "video", "video": video}
+
     raise ValueError(f"cannot serialize message type: {msg['type']}")
 
 

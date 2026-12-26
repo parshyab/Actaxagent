@@ -33,6 +33,7 @@ config:
   payout_amount: "₹100"                 # full payout (placeholder)
   payout_reduced: "₹50"                 # reduced payout: non-beauty-buyers / short voice note (placeholder — confirm value)
   privacy_url: "https://example.com/privacy"   # privacy notice (placeholder)
+  intro_video_media_id: "1710192837231476"   # WhatsApp media id for the intro video (empty = no video). Re-upload via scripts/upload_media.py
 
 # 20% of each price band's midpoint, used in PR1. Data, not code.
 price_up_amounts:
@@ -74,6 +75,15 @@ steps:
     on:
       not_now: {end: polite_close}
       stop: {stop: true}
+
+  # Intro video, sent right after "Yes, tell me more". Auto-advances to C1.
+  # Skipped automatically until intro_video_media_id is set in config above.
+  - id: C0b
+    module: 0
+    type: video
+    media_id_from: intro_video_media_id
+    text:
+      en: "Here's a quick intro to ACTA — give it a watch, then pick a language below."
 
   - id: C1
     module: 0
